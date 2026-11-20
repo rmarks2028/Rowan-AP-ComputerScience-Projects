@@ -1,0 +1,910 @@
+package texasholdem;
+
+import javax.swing.*;
+import java.awt.*;
+import java.util.*;
+
+// A graphical Texas Hold'em game for two to six local players.
+// Numbered cards, arrays, methods, and Swing components manage the game.
+public class TexasHoldEm extends JFrame {
+
+    // Cards are numbered 1 through 52.
+    // The deck is an ArrayList because cards can be removed after being dealt.
+    private ArrayList<Integer> deck = new ArrayList<Integer>();
+
+    // Stores the number of players and the information needed to manage a hand.
+    private int players;
+    private int dealer = -1;
+    private int currentPlayer;
+    private int pot;
+    private int currentBet;
+    private int stage;
+
+    // Each array uses the player's index to store that player's game information.
+    private int[] money;
+    private int[] bets;
+    private int[][] hands;
+    private int[] board = new int[5];
+
+    // These Boolean arrays track which players folded and which players have acted.
+    private boolean[] folded;
+    private boolean[] acted;
+
+    private final String[] stages = {
+        "PRE-FLOP", "FLOP", "TURN", "RIVER"
+    };
+
+    private final Color green = new Color(20, 100, 55);
+
+    // Initializes the main game window and displays the player-selection menu.
+    public TexasHoldEm() {
+        setTitle("Texas Hold'em");
+        setSize(850, 620);
+        setDefaultCloseOperation(EXIT_ON_CLOSE);
+        setLocationRelativeTo(null);
+        titleScreen();
+    }
+
+    // -------------------- MENU --------------------
+
+    // Builds the opening screen, including player-count buttons and game instructions.
+    private void titleScreen() {
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.setBackground(green);
+
+        JLabel title = new JLabel("TEXAS HOLD'EM", SwingConstants.CENTER);
+        title.setFont(new Font("Arial", Font.BOLD, 38));
+        title.setForeground(Color.WHITE);
+        panel.add(title, BorderLayout.NORTH);
+
+        JPanel choices = new JPanel(new GridLayout(5, 1, 8, 8));
+        choices.setBackground(green);
+        choices.add(new JLabel("SELECT NUMBER OF PLAYERS",
+                SwingConstants.CENTER));
+
+        for (int i = 2; i <= 6; i++) {
+            final int number = i;
+            JButton button = new JButton(i + " Players");
+            button.addActionListener(e -> startGame(number));
+            choices.add(button);
+        }
+
+        JTextArea rules = new JTextArea(
+            "HOW TO PLAY\n\n" +
+            "Each player receives two private cards.\n" +
+            "Five community cards are shared by everyone.\n\n" +
+            "PRE-FLOP: Players bet after receiving their cards.\n" +
+            "FLOP: Three community cards are revealed.\n" +
+            "TURN: A fourth community card is revealed.\n" +
+            "RIVER: A fifth community card is revealed.\n\n" +
+            "On your turn, you may Fold, Check, Call, or Raise.\n" +
+            "A check is available when you do not owe a bet.\n" +
+            "A call matches the current table bet.\n" +
+            "A raise increases the table bet.\n\n" +
+            "At showdown, the best five-card hand wins.\n\n" +
+            "HAND RANKINGS (best to worst)\n" +
+            "1. Straight Flush\n2. Four of a Kind\n3. Full House\n" +
+            "4. Flush\n5. Straight\n6. Three of a Kind\n" +
+            "7. Two Pair\n8. One Pair\n9. High Card\n\n" +
+            "This classroom version uses play chips and does not\n" +
+            "include side pots or all-in betting."
+        );
+        rules.setEditable(false);
+        rules.setFont(new Font("Arial", Font.PLAIN, 14));
+
+        JPanel center = new JPanel(new GridLayout(1, 2, 15, 10));
+        center.add(choices);
+        center.add(new JScrollPane(rules));
+        panel.add(center, BorderLayout.CENTER);
+
+        setContentPane(panel);
+        revalidate();
+        repaint();
+    }
+
+    // -------------------- START AND DEAL --------------------
+
+    // Creates the arrays needed for the selected number of players and starts a hand.
+    private void startGame(int numberOfPlayers) {
+        players = numberOfPlayers;
+
+        money = new int[players];
+        bets = new int[players];
+        hands = new int[players][2];
+        folded = new boolean[players];
+        acted = new boolean[players];
+
+        for (int i = 0; i < players; i++) {
+            money[i] = 1000;
+        }
+
+        dealer = -1;
+        newRound();
+    }
+
+    // Fills the deck with 52 card numbers and shuffles them into a random order.
+    private void createDeck() {
+        deck.clear();
+
+        for (int card = 1; card <= 52; card++) {
+            deck.add(card);
+        }
+
+        Random random = new Random();
+        for (int i = 0; i < deck.size(); i++) {
+            int other = random.nextInt(deck.size());
+            int temporary = deck.get(i);
+            deck.set(i, deck.get(other));
+            deck.set(other, temporary);
+        }
+    }
+
+    // Removes and returns the top card from the deck.
+    private int drawCard() {
+        return deck.remove(0);
+    }
+
+    // Converts a numbered card into a readable rank-and-suit description.
+    private String identifyCard(int card) {
+        String[] suits = {"Spades", "Clubs", "Diamonds", "Hearts"};
+        String[] ranks = {
+            "Ace", "2", "3", "4", "5", "6", "7",
+            "8", "9", "10", "Jack", "Queen", "King"
+        };
+
+        int suit = (card - 1) / 13;
+        int rank = (card - 1) % 13;
+
+        return ranks[rank] + " of " + suits[suit];
+    }
+
+    // Resets the hand, deals cards, collects blinds, and chooses who acts first.
+    private void newRound() {
+        // This version starts a fresh hand with the same chip balances.
+        // If a player runs out of chips, the game gives that player a
+        // new classroom stack so the group can continue playing.
+        for (int i = 0; i < players; i++) {
+            if (money[i] < 20) {
+                money[i] = 1000;
+            }
+        }
+
+        createDeck();
+
+        pot = 0;
+        currentBet = 20;
+        stage = 0;
+
+        for (int i = 0; i < players; i++) {
+            bets[i] = 0;
+            folded[i] = false;
+            acted[i] = false;
+        }
+        for (int i = 0; i < 5; i++) {
+            board[i] = 0;
+        }
+
+        dealer = (dealer + 1) % players;
+
+        for (int i = 0; i < players; i++) {
+            hands[i][0] = drawCard();
+            hands[i][1] = drawCard();
+        }
+
+        int smallBlind;
+        int bigBlind;
+
+        if (players == 2) {
+            smallBlind = dealer;
+            bigBlind = next(dealer);
+        } else {
+            smallBlind = next(dealer);
+            bigBlind = next(smallBlind);
+        }
+
+        payBlind(smallBlind, 10);
+        payBlind(bigBlind, 20);
+        currentBet = Math.max(bets[smallBlind], bets[bigBlind]);
+
+        int first;
+        if (players == 2) {
+            first = dealer;
+        } else {
+            first = next(bigBlind);
+        }
+
+        handoff(first);
+    }
+
+    // Takes a blind payment from a player and adds it to the pot.
+    private void payBlind(int player, int amount) {
+        money[player] = money[player] - amount;
+        bets[player] = bets[player] + amount;
+        pot = pot + amount;
+    }
+
+    // Returns the next player index, wrapping back to zero at the end.
+    private int next(int player) {
+        return (player + 1) % players;
+    }
+
+    // -------------------- PLAYER TURN --------------------
+
+    // Displays a privacy screen before the next player views their cards.
+    private void handoff(int player) {
+        currentPlayer = player;
+
+        // Skip players who folded.
+        if (folded[player]) {
+            nextPlayer();
+            return;
+        }
+
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.setBackground(green);
+
+        JLabel title = new JLabel("PASS THE SCREEN",
+                SwingConstants.CENTER);
+        title.setFont(new Font("Arial", Font.BOLD, 36));
+        title.setForeground(Color.WHITE);
+
+        JLabel message = new JLabel(
+            "<html><center>Give the computer to PLAYER " +
+            (player + 1) +
+            "<br><br>Make sure nobody else can see your cards.</center></html>",
+            SwingConstants.CENTER
+        );
+        message.setFont(new Font("Arial", Font.BOLD, 22));
+        message.setForeground(Color.WHITE);
+
+        JButton ready = new JButton("I'm Ready");
+        ready.addActionListener(e -> playerScreen());
+
+        panel.add(title, BorderLayout.NORTH);
+        panel.add(message, BorderLayout.CENTER);
+        panel.add(ready, BorderLayout.SOUTH);
+
+        setContentPane(panel);
+        revalidate();
+        repaint();
+    }
+
+    // Displays the current player's cards, community cards, chip counts, and betting options.
+    private void playerScreen() {
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.setBackground(green);
+
+        JLabel title = new JLabel(
+            "PLAYER " + (currentPlayer + 1) + " - " + stages[stage],
+            SwingConstants.CENTER
+        );
+        title.setFont(new Font("Arial", Font.BOLD, 28));
+        title.setForeground(Color.WHITE);
+        panel.add(title, BorderLayout.NORTH);
+
+        JTextArea info = new JTextArea();
+        info.setEditable(false);
+        info.setBackground(green);
+        info.setForeground(Color.WHITE);
+        info.setFont(new Font("Arial", Font.BOLD, 17));
+
+        info.append("YOUR CARDS:\n");
+        info.append(identifyCard(hands[currentPlayer][0]) + "\n");
+        info.append(identifyCard(hands[currentPlayer][1]) + "\n\n");
+
+        info.append("COMMUNITY CARDS:\n");
+        for (int i = 0; i < 5; i++) {
+            if (board[i] != 0) {
+                info.append(identifyCard(board[i]) + "\n");
+            }
+        }
+
+        info.append("\nYOUR CHIPS: $" + money[currentPlayer]);
+        info.append("\nYOUR BET: $" + bets[currentPlayer]);
+        info.append("\nTABLE BET: $" + currentBet);
+        info.append("\nPOT: $" + pot);
+        info.append("\n\nPLAYER BALANCES:\n");
+
+        for (int i = 0; i < players; i++) {
+            info.append("Player " + (i + 1) + ": $" + money[i]);
+            if (folded[i]) {
+                info.append(" (FOLDED)");
+            }
+            info.append("\n");
+        }
+
+        panel.add(new JScrollPane(info), BorderLayout.CENTER);
+
+        JPanel buttons = new JPanel();
+
+        JButton foldButton = new JButton("Fold");
+        JButton checkButton = new JButton("Check");
+        JButton callButton = new JButton("Call");
+        JButton raiseButton = new JButton("Raise");
+
+        int owed = currentBet - bets[currentPlayer];
+
+        checkButton.setEnabled(owed == 0);
+        callButton.setEnabled(owed > 0 && money[currentPlayer] >= owed);
+        raiseButton.setEnabled(money[currentPlayer] > owed);
+
+        foldButton.addActionListener(e -> {
+            folded[currentPlayer] = true;
+            acted[currentPlayer] = true;
+            finishAction();
+        });
+
+        checkButton.addActionListener(e -> {
+            acted[currentPlayer] = true;
+            finishAction();
+        });
+
+        callButton.addActionListener(e -> {
+            contribute(owed);
+            acted[currentPlayer] = true;
+            finishAction();
+        });
+
+        raiseButton.addActionListener(e -> raiseBet());
+
+        buttons.add(foldButton);
+        buttons.add(checkButton);
+        buttons.add(callButton);
+        buttons.add(raiseButton);
+
+        panel.add(buttons, BorderLayout.SOUTH);
+
+        setContentPane(panel);
+        revalidate();
+        repaint();
+    }
+
+    // Moves chips from the current player's balance into their bet and the shared pot.
+    private void contribute(int amount) {
+        money[currentPlayer] = money[currentPlayer] - amount;
+        bets[currentPlayer] = bets[currentPlayer] + amount;
+        pot = pot + amount;
+    }
+
+    // Requests and validates a raise, updates the table bet, and reopens action for opponents.
+    private void raiseBet() {
+        int owed = currentBet - bets[currentPlayer];
+
+        String input = JOptionPane.showInputDialog(
+            this, "Enter the amount to raise by (minimum $20):"
+        );
+
+        if (input == null) {
+            return;
+        }
+
+        try {
+            int amount = Integer.parseInt(input);
+
+            if (amount < 20 || amount + owed > money[currentPlayer]) {
+                JOptionPane.showMessageDialog(this,
+                        "That is not a valid raise amount.");
+                return;
+            }
+
+            contribute(amount + owed);
+            currentBet = bets[currentPlayer];
+
+            for (int i = 0; i < players; i++) {
+                if (i != currentPlayer && !folded[i]) {
+                    acted[i] = false;
+                }
+            }
+
+            acted[currentPlayer] = true;
+            finishAction();
+
+        } catch (NumberFormatException error) {
+            JOptionPane.showMessageDialog(this,
+                    "Please enter a whole number.");
+        }
+    }
+
+    // -------------------- BETTING ORDER --------------------
+
+    // Counts how many players have not folded from the current hand.
+    private int activePlayers() {
+        int count = 0;
+
+        for (int i = 0; i < players; i++) {
+            if (!folded[i]) {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    // Checks whether every remaining player has acted and matched the current bet.
+    private boolean roundComplete() {
+        for (int i = 0; i < players; i++) {
+            if (!folded[i]) {
+                if (!acted[i] || bets[i] != currentBet) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    // Determines whether the hand is over, the betting round is complete, or another player acts.
+    private void finishAction() {
+        if (activePlayers() == 1) {
+            awardFold();
+            return;
+        }
+
+        if (roundComplete()) {
+            nextStage();
+        } else {
+            nextPlayer();
+        }
+    }
+
+    // Finds the next player who has not folded and gives that player the turn.
+    private void nextPlayer() {
+        int player = currentPlayer;
+
+        for (int i = 0; i < players; i++) {
+            player = next(player);
+
+            if (!folded[player]) {
+                handoff(player);
+                return;
+            }
+        }
+    }
+
+    // -------------------- COMMUNITY CARDS --------------------
+
+    // Reveals the flop, turn, or river, then resets betting information for the next round.
+    private void nextStage() {
+        if (stage == 0) {
+            board[0] = drawCard();
+            board[1] = drawCard();
+            board[2] = drawCard();
+            stage = 1;
+        } else if (stage == 1) {
+            board[3] = drawCard();
+            stage = 2;
+        } else if (stage == 2) {
+            board[4] = drawCard();
+            stage = 3;
+        } else {
+            showdown();
+            return;
+        }
+
+        for (int i = 0; i < players; i++) {
+            bets[i] = 0;
+            acted[i] = false;
+        }
+        currentBet = 0;
+
+        communityScreen();
+    }
+
+    // Shows the newly revealed community cards before betting resumes.
+    private void communityScreen() {
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.setBackground(green);
+
+        String heading;
+        if (stage == 1) {
+            heading = "THE FLOP";
+        } else if (stage == 2) {
+            heading = "THE TURN";
+        } else {
+            heading = "THE RIVER";
+        }
+
+        JLabel title = new JLabel(heading, SwingConstants.CENTER);
+        title.setFont(new Font("Arial", Font.BOLD, 36));
+        title.setForeground(Color.WHITE);
+
+        JTextArea cards = new JTextArea();
+        cards.setEditable(false);
+        cards.setBackground(green);
+        cards.setForeground(Color.WHITE);
+        cards.setFont(new Font("Arial", Font.BOLD, 22));
+
+        for (int i = 0; i < 5; i++) {
+            if (board[i] != 0) {
+                cards.append(identifyCard(board[i]) + "\n");
+            }
+        }
+
+        JButton nextButton = new JButton("Continue to Betting");
+        nextButton.addActionListener(e -> {
+            int first;
+            if (players == 2) {
+                first = dealer;
+            } else {
+                first = next(dealer);
+            }
+
+            while (folded[first]) {
+                first = next(first);
+            }
+
+            handoff(first);
+        });
+
+        panel.add(title, BorderLayout.NORTH);
+        panel.add(cards, BorderLayout.CENTER);
+        panel.add(nextButton, BorderLayout.SOUTH);
+
+        setContentPane(panel);
+        revalidate();
+        repaint();
+    }
+
+    // -------------------- HAND EVALUATION --------------------
+
+    // A seven-card hand contains 21 different five-card combinations.
+    // Evaluate each combination and keep the highest score.
+    private long evaluatePlayer(int player) {
+        int[] seven = new int[7];
+
+        seven[0] = hands[player][0];
+        seven[1] = hands[player][1];
+
+        for (int i = 0; i < 5; i++) {
+            seven[i + 2] = board[i];
+        }
+
+        long best = -1;
+
+        for (int a = 0; a < 7; a++) {
+            for (int b = a + 1; b < 7; b++) {
+                for (int c = b + 1; c < 7; c++) {
+                    for (int d = c + 1; d < 7; d++) {
+                        for (int e = d + 1; e < 7; e++) {
+                            int[] five = {
+                                seven[a], seven[b], seven[c],
+                                seven[d], seven[e]
+                            };
+
+                            long score = evaluateFive(five);
+                            if (score > best) {
+                                best = score;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return best;
+    }
+
+    // Evaluates five cards and returns a score for the hand and its tie-breakers.
+    private long evaluateFive(int[] cards) {
+        int[] counts = new int[15];
+        int[] ranks = new int[5];
+
+        int suit = (cards[0] - 1) / 13;
+        boolean flush = true;
+
+        for (int i = 0; i < 5; i++) {
+            int rank = (cards[i] - 1) % 13 + 2;
+
+            if (rank == 2) {
+                rank = 14;
+            } else {
+                rank--;
+            }
+
+            ranks[i] = rank;
+            counts[rank]++;
+
+            if ((cards[i] - 1) / 13 != suit) {
+                flush = false;
+            }
+        }
+
+        // Sort the five ranks from lowest to highest using a simple loop.
+        for (int i = 0; i < 5; i++) {
+            for (int j = 0; j < 4; j++) {
+                if (ranks[j] > ranks[j + 1]) {
+                    int temporary = ranks[j];
+                    ranks[j] = ranks[j + 1];
+                    ranks[j + 1] = temporary;
+                }
+            }
+        }
+
+        boolean straight = true;
+        for (int i = 1; i < 5; i++) {
+            if (ranks[i] != ranks[i - 1] + 1) {
+                straight = false;
+            }
+        }
+
+        int straightHigh = 0;
+        if (straight) {
+            straightHigh = ranks[4];
+        }
+
+        // Ace can also be low in A-2-3-4-5.
+        if (ranks[0] == 2 && ranks[1] == 3 &&
+                ranks[2] == 4 && ranks[3] == 5 &&
+                ranks[4] == 14) {
+            straight = true;
+            straightHigh = 5;
+        }
+
+        int four = 0;
+        int three = 0;
+        int firstPair = 0;
+        int secondPair = 0;
+
+        for (int rank = 14; rank >= 2; rank--) {
+            if (counts[rank] == 4) {
+                four = rank;
+            } else if (counts[rank] == 3) {
+                three = rank;
+            } else if (counts[rank] == 2) {
+                if (firstPair == 0) {
+                    firstPair = rank;
+                } else {
+                    secondPair = rank;
+                }
+            }
+        }
+
+        if (flush && straight) {
+            return score(8, straightHigh, 0, 0, 0, 0);
+        }
+
+        if (four > 0) {
+            return score(7, four, highestOtherRank(counts, four),
+                    0, 0, 0);
+        }
+
+        if (three > 0 && firstPair > 0) {
+            return score(6, three, firstPair, 0, 0, 0);
+        }
+
+        if (flush) {
+            return score(5, ranks[4], ranks[3], ranks[2],
+                    ranks[1], ranks[0]);
+        }
+
+        if (straight) {
+            return score(4, straightHigh, 0, 0, 0, 0);
+        }
+
+        if (three > 0) {
+            int[] kickers = highestRanks(counts, three, 0, 2);
+            return score(3, three, kickers[0], kickers[1], 0, 0);
+        }
+
+        if (firstPair > 0 && secondPair > 0) {
+            return score(2, firstPair, secondPair,
+                    highestOtherRank(counts, firstPair, secondPair),
+                    0, 0);
+        }
+
+        if (firstPair > 0) {
+            int[] kickers = highestRanks(counts, firstPair, 0, 3);
+            return score(1, firstPair, kickers[0],
+                    kickers[1], kickers[2], 0);
+        }
+
+        return score(0, ranks[4], ranks[3], ranks[2], ranks[1], ranks[0]);
+    }
+
+    // Finds the highest rank present while ignoring one specified rank.
+    private int highestOtherRank(int[] counts, int excluded) {
+        for (int rank = 14; rank >= 2; rank--) {
+            if (rank != excluded && counts[rank] > 0) {
+                return rank;
+            }
+        }
+        return 0;
+    }
+
+    // Finds the highest rank present while ignoring two specified ranks.
+    private int highestOtherRank(int[] counts, int excludedOne,
+            int excludedTwo) {
+        for (int rank = 14; rank >= 2; rank--) {
+            if (rank != excludedOne && rank != excludedTwo &&
+                    counts[rank] > 0) {
+                return rank;
+            }
+        }
+        return 0;
+    }
+
+    // Returns a requested number of the highest ranks, excluding the specified rank.
+    private int[] highestRanks(int[] counts, int excluded, int unused,
+            int amount) {
+        int[] result = new int[amount];
+        int position = 0;
+
+        for (int rank = 14; rank >= 2 && position < amount; rank--) {
+            if (rank != excluded && counts[rank] > 0) {
+                result[position] = rank;
+                position++;
+            }
+        }
+
+        return result;
+    }
+
+    // The category is compared first. The remaining values break ties.
+    private long score(int category, int a, int b, int c, int d, int e) {
+        long result = category;
+        result = result * 15 + a;
+        result = result * 15 + b;
+        result = result * 15 + c;
+        result = result * 15 + d;
+        result = result * 15 + e;
+        return result;
+    }
+
+    // Converts the category portion of a hand score into its poker hand name.
+    private String handName(long value) {
+        int category = (int) (value / 759375);
+
+        if (category == 8) {
+            return "Straight Flush";
+        } else if (category == 7) {
+            return "Four of a Kind";
+        } else if (category == 6) {
+            return "Full House";
+        } else if (category == 5) {
+            return "Flush";
+        } else if (category == 4) {
+            return "Straight";
+        } else if (category == 3) {
+            return "Three of a Kind";
+        } else if (category == 2) {
+            return "Two Pair";
+        } else if (category == 1) {
+            return "One Pair";
+        } else {
+            return "High Card";
+        }
+    }
+
+    // -------------------- RESULTS --------------------
+
+    // Evaluates players who have not folded, identifies winners, and distributes the pot.
+    private void showdown() {
+        long best = -1;
+        ArrayList<Integer> winners = new ArrayList<Integer>();
+        long[] scores = new long[players];
+
+        for (int i = 0; i < players; i++) {
+            if (!folded[i]) {
+                scores[i] = evaluatePlayer(i);
+
+                if (scores[i] > best) {
+                    best = scores[i];
+                    winners.clear();
+                    winners.add(i);
+                } else if (scores[i] == best) {
+                    winners.add(i);
+                }
+            }
+        }
+
+        int share = pot / winners.size();
+        int remainder = pot % winners.size();
+
+        for (int i = 0; i < winners.size(); i++) {
+            int winner = winners.get(i);
+            money[winner] = money[winner] + share;
+
+            if (i == 0) {
+                money[winner] = money[winner] + remainder;
+            }
+        }
+
+        String result = "SHOWDOWN\n\nWINNER(S):\n";
+
+        for (int i = 0; i < winners.size(); i++) {
+            int winner = winners.get(i);
+            result = result + "Player " + (winner + 1) +
+                    " - " + handName(scores[winner]) + "\n";
+        }
+
+        result = result + "\nPOT: $" + pot + "\n\nPLAYER CARDS:\n";
+
+        for (int i = 0; i < players; i++) {
+            result = result + "Player " + (i + 1) + ": " +
+                    identifyCard(hands[i][0]) + " / " +
+                    identifyCard(hands[i][1]);
+
+            if (folded[i]) {
+                result = result + " (FOLDED)";
+            } else {
+                result = result + " (" + handName(scores[i]) + ")";
+            }
+
+            result = result + "\n";
+        }
+
+        result = result + "\nCOMMUNITY CARDS:\n";
+        for (int i = 0; i < 5; i++) {
+            result = result + identifyCard(board[i]) + "\n";
+        }
+
+        result = result + "\nFINAL CHIP BALANCES:\n";
+        for (int i = 0; i < players; i++) {
+            result = result + "Player " + (i + 1) +
+                    ": $" + money[i] + "\n";
+        }
+
+        resultsScreen(result);
+    }
+
+    // Awards the pot to the only remaining player when everyone else has folded.
+    private void awardFold() {
+        for (int i = 0; i < players; i++) {
+            if (!folded[i]) {
+                money[i] = money[i] + pot;
+
+                resultsScreen(
+                    "PLAYER " + (i + 1) + " WINS!\n\n" +
+                    "Everyone else folded.\n" +
+                    "They receive the pot of $" + pot
+                );
+                return;
+            }
+        }
+    }
+
+    // Displays the results and provides options to play another hand or return to the menu.
+    private void resultsScreen(String result) {
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.setBackground(green);
+
+        JLabel title = new JLabel("ROUND OVER", SwingConstants.CENTER);
+        title.setFont(new Font("Arial", Font.BOLD, 34));
+        title.setForeground(Color.WHITE);
+
+        JTextArea info = new JTextArea(result);
+        info.setEditable(false);
+        info.setFont(new Font("Arial", Font.BOLD, 16));
+
+        JPanel buttons = new JPanel();
+
+        JButton again = new JButton("Play Again");
+        JButton menu = new JButton("Main Menu");
+
+        again.addActionListener(e -> newRound());
+        menu.addActionListener(e -> titleScreen());
+
+        buttons.add(again);
+        buttons.add(menu);
+
+        panel.add(title, BorderLayout.NORTH);
+        panel.add(new JScrollPane(info), BorderLayout.CENTER);
+        panel.add(buttons, BorderLayout.SOUTH);
+
+        setContentPane(panel);
+        revalidate();
+        repaint();
+    }
+
+    // Starts the Swing application on the event-dispatch thread.
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> {
+            TexasHoldEm game = new TexasHoldEm();
+            game.setVisible(true);
+        });
+    }
+}
+
+
+
+

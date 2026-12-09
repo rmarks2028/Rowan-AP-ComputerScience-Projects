@@ -1,0 +1,68 @@
+package classrelationshipsandinterfaces;
+interface Priority {
+    void setPriority(int p);
+    int getPriority();
+}
+
+interface Complexity {
+    void setComplexity(int c);
+    int getComplexity();
+}
+
+class Task implements Priority, Complexity, Comparable<Task> {
+
+    String name;
+    int priority;
+    int complexity;
+
+    public Task(String n, int p, int c) {
+        name = n;
+        priority = p;
+        complexity = c;
+    }
+
+    public void setPriority(int p) {
+        priority = p;
+    }
+
+    public int getPriority() {
+        return priority;
+    }
+
+    public void setComplexity(int c) {
+        complexity = c;
+    }
+
+    public int getComplexity() {
+        return complexity;
+    }
+
+    public int compareTo(Task other) {
+        if (priority != other.priority) {
+            return other.priority - priority;
+        }
+        return complexity - other.complexity;
+    }
+
+    public String toString() {
+        return name + " Priority: " + priority + " Complexity: " + complexity;
+    }
+}
+
+public class ClassRelationshipsandInterfaces {
+
+    public static void main(String[] args) {
+
+        Task t1 = new Task("Homework", 3, 2);
+        Task t2 = new Task("Study", 5, 4);
+        Task t3 = new Task("Clean Room", 2, 1);
+
+        Task[] tasks = {t1, t2, t3};
+
+        java.util.Arrays.sort(tasks);
+
+        for (Task t : tasks) {
+            System.out.println(t);
+        }
+    }
+}
